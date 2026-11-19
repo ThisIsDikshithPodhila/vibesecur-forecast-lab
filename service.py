@@ -37,6 +37,7 @@ def main():
         raise RuntimeError('MLflow 3.18.0 required')
     raw = Path(args.model).read_bytes()
     model, version = json.loads(raw), hashlib.sha256(raw).hexdigest()
+    application_version = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     client = MlflowClient(tracking_uri=args.tracking_uri)
     experiment = client.get_experiment_by_name('vibesecur-forecast-lab')
     experiment_id = experiment.experiment_id if experiment else client.create_experiment('vibesecur-forecast-lab')
@@ -58,10 +59,10 @@ def main():
             try:
                 run = client.create_run(experiment_id)
                 run_id = run.info.run_id
-                client.log_batch(run_id, metrics=[Metric('prediction_count', len(output), int(time.time()*1000), 0)], params=[Param('model_version',version), Param('application_version','forecast-lab-v1')])
+                client.log_batch(run_id, metrics=[Metric('prediction_count', len(output), int(time.time()*1000), 0)], params=[Param('model_version',version), Param('application_version',application_version)])
                 client.log_dict(run_id, {'modelVersion':version,'predictions':output}, 'predictions.json')
                 client.set_terminated(run_id)
-                payload = json.dumps({'modelVersion':version,'runId':run_id,'predictions':output}, allow_nan=False).encode()
+                payload = json.dumps({'applicationVersion':application_version,'modelVersion':version,'runId':run_id,'predictions':output}, allow_nan=False).encode()
             except Exception:
                 self.send_error(503, 'MLflow evidence recording failed')
                 return
