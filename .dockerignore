@@ -1,0 +1,7 @@
+**
+!Dockerfile
+!requirements.txt
+!service.py
+!model.json
+!model-improved.json
+!test_service.py
