@@ -24,20 +24,28 @@ body=$(jq -ce --arg image "$LAB_IMAGE" --arg suffix "$suffix" '
 repo="repos/$GITHUB_REPOSITORY"
 log_url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+# Actions may return an explicit null app. In that case require its exact bot.
+actions_response() {
+  jq -ce '
+    (.creator | .id == 41898282 and .type == "Bot" and .login == "github-actions[bot]") as $bot |
+    select(if .performed_via_github_app == null then has("performed_via_github_app") and $bot
+           else .performed_via_github_app.id == 15368 and ((has("creator") | not) or $bot)
+           end)'
+}
+
 created=$(jq -nc --arg ref "$GITHUB_SHA" '{
   ref:$ref, environment:"lab", auto_merge:false, required_contexts:[],
   production_environment:false, transient_environment:false
 }' | gh api "$repo/deployments" --method POST --input -)
-deployment=$(jq -er --arg sha "$GITHUB_SHA" '
-  select(.sha == $sha and .environment == "lab" and .production_environment == false and
-    .performed_via_github_app.id == 15368) | .id' <<< "$created")
+deployment=$(actions_response <<< "$created" | jq -er --arg sha "$GITHUB_SHA" '
+  select(.sha == $sha and .environment == "lab" and .production_environment == false) | .id')
 [[ "$deployment" =~ ^[1-9][0-9]*$ ]]
 
 publish_status() {
   jq -nc --arg state "$1" --arg origin "$origin" --arg log "$log_url" \
     '{state:$state,environment_url:$origin,log_url:$log}' |
     gh api "$repo/deployments/$deployment/statuses" --method POST --input - |
-    jq -e --arg state "$1" '.state == $state and .performed_via_github_app.id == 15368' >/dev/null
+    actions_response | jq -e --arg state "$1" '.state == $state' >/dev/null
 }
 publish_status in_progress
 trap 'publish_status failure || true' EXIT
