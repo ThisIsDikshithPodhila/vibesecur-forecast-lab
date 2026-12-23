@@ -20,3 +20,9 @@ go run ./cmd/testkit run --scenario forecast/service --seed 7 --forecast http://
 ```
 
 The verifier owns the public frozen input/label population and checks MLflow through a separately configured URL. The default model should breach critical-cohort quality while passing provenance, prediction coverage and label completeness. The improved model should meet all four. Both are public qualification evidence, never blind cases.
+
+## Read the hosted forecasts
+
+The hosted lab accepts `GET /forecast` with no input. It returns two numbers, `criticalForecast` and `regularForecast`, from the bundled model and two fixed synthetic observations. The endpoint runs separately from the local MLflow service.
+
+To try the same adapter locally, run `python forecast_get.py` and open [the local forecast](http://127.0.0.1:8090/forecast). A protected merge runs the tests. When the dedicated lab is registered, the workflow builds that merge and checks the serving revision and response format. A successful deployment alone cannot establish model accuracy.
