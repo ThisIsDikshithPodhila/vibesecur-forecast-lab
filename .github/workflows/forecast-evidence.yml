@@ -99,7 +99,7 @@ jobs:
         with:
           version: v0.22.0
           driver: docker-container
-          driver-opts: image=moby/buildkit:v0.20.2
+          driver-opts: image=moby/buildkit:v0.27.1@sha256:f5bf1331bda8069997e7d7d4f8977d6c0e5e6f12f770ec06015a34f8bc0f5428
       - name: Publish a single-platform image from the merged Git revision
         env:
           BUILDX_METADATA_PROVENANCE: max
