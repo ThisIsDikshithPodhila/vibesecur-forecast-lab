@@ -1,0 +1,115 @@
+name: Forecast evidence
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  tests:
+    name: forecast-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      TESTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+    steps:
+      - name: Require a same-repository head or a protected main push
+        if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || (github.event_name == 'push' && !github.ref_protected)
+        run: exit 1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.TESTED_SHA }}
+          persist-credentials: false
+      - name: Verify the checked-out commit and prepare pinned pytest
+        run: |
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          mkdir "$RUNNER_TEMP/report"
+          git rev-parse HEAD > "$RUNNER_TEMP/report/source-commit.txt"
+          python3 -I -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/python" -I -m pip install --only-binary=:all: --require-hashes -r /dev/stdin <<'REQUIREMENTS'
+          pytest==8.4.2 --hash=sha256:872f880de3fc3a5bdc88a11b39c9710c3497a547cfa9320bc3c5e62fbf272e79
+          iniconfig==2.3.1 --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
+          pygments==2.21.0 --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9
+          packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+          pluggy==1.7.0 --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec
+          REQUIREMENTS
+      - id: test
+        run: |
+          "$RUNNER_TEMP/tools/bin/python" -B -m pytest -p no:cacheprovider -q --tb=no -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/report/pytest.xml" test_service.py test_forecast_get.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: "!cancelled() && (steps.test.outcome == 'failure' || steps.test.outcome == 'success')"
+        with:
+          name: forecast-tests
+          path: ${{ runner.temp }}/report/
+          if-no-files-found: error
+
+  release:
+    needs: tests
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1 &&
+      github.repository == 'ThisIsDikshithPodhila/vibesecur-forecast-lab' &&
+      github.repository_id == '1464648796' && github.repository_owner_id == '194076671' &&
+      vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' &&
+      vars.AZURE_SUBSCRIPTION_ID != '' && vars.AZURE_REGISTRY != '' &&
+      vars.LAB_RELEASE_TARGET == format('{0}:{1}:{2}:{3}:rg-vs-lab-forecast:vibesecur-forecast-lab:{4}',
+        github.repository, vars.AZURE_TENANT_ID, vars.AZURE_SUBSCRIPTION_ID, vars.AZURE_CLIENT_ID, vars.AZURE_REGISTRY)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: forecast-lab
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      deployments: write
+      id-token: write
+    env:
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: rg-vs-lab-forecast
+      AZURE_CONTAINER_APP: vibesecur-forecast-lab
+      AZURE_REGISTRY: ${{ vars.AZURE_REGISTRY }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check the registration and protected merge before login
+        env:
+          LAB_RELEASE_TARGET: ${{ vars.LAB_RELEASE_TARGET }}
+          CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$LAB_RELEASE_TARGET" == "$GITHUB_REPOSITORY:$TENANT_ID:$AZURE_SUBSCRIPTION_ID:$CLIENT_ID:$AZURE_RESOURCE_GROUP:$AZURE_CONTAINER_APP:$AZURE_REGISTRY" ]]
+          for id in "$CLIENT_ID" "$TENANT_ID" "$AZURE_SUBSCRIPTION_ID"; do
+            [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+          done
+          [[ "$AZURE_REGISTRY" =~ ^vslab[a-z0-9]{13}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/commits/main" |
+            jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and (.parents | length == 2)' >/dev/null
+      - uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+        with:
+          version: v0.22.0
+          driver: docker-container
+          driver-opts: image=moby/buildkit:v0.20.2
+      - name: Publish a single-platform image from the merged Git revision
+        env:
+          BUILDX_METADATA_PROVENANCE: max
+        run: bash .github/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: build-metadata
+          path: ${{ runner.temp }}/metadata.json
+          if-no-files-found: error
+      - name: Deploy and check nonproduction traffic
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/deploy.sh
